@@ -178,23 +178,15 @@ class BackupCheckTests(unittest.TestCase):
         self.assertEqual(ids(payload), {"AA04"})
         self.assertTrue(any("don't know" in reason for reason in payload["computers"][0]["reasons"]))
 
-    def test_blank_cells_on_needs_file_cannot_be_used(self):
-        folder = tempfile.mkdtemp()
-        needs = os.path.join(folder, "needs.csv")
-        log = os.path.join(folder, "log.csv")
-        with open(needs, "w") as handle:
-            handle.write(NEEDS_HEADER)
-            handle.write("WIN-04,,C:\\Users\n")
-        with open(log, "w") as handle:
-            handle.write(LOG_HEADER)
-        proc = subprocess.Popen(
-            [sys.executable, SCRIPT, needs, log, "--now", NOW],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+    def test_blank_cells_on_needs_file_mark_that_computer_unsafe(self):
+        code, text, _, payload = run_check(
+            ["WIN-04,,C:\\Users\n", "WIN-OK,AA99,C:\\Users\n"],
+            ["2026-06-09 01:00,WIN-OK,AA99,COMPLETED,cloud,C:\\Users,,ok,\n"],
         )
-        _, err = proc.communicate()
-        self.assertEqual(proc.returncode, 2)
-        self.assertIn("missing", err.decode("utf-8").lower())
+        self.assertEqual(code, 1)
+        self.assertEqual(ids(payload), {"(no hardware ID)"})
+        self.assertTrue(any(row["name"] == "WIN-04" and not row["safe"] for row in payload["computers"]))
+        self.assertTrue(any(row["hardware_id"] == "AA99" and row["safe"] for row in payload["computers"]))
 
     def test_blank_status_is_not_safe(self):
         code, _, _, payload = run_check(
