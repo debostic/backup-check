@@ -68,7 +68,7 @@ time,name,hardware_id,status,where,folders,skipped,note,tested_copy
 
 Separate several folders with a semicolon. Do not use the word "and" as a separator. Status values it knows: `COMPLETED`, `COMPLETED WITH WARNINGS`, `FAILED`, `RUNNING`, `RESTORE TEST PASSED`, `RESTORE TEST FAILED`. For a restore test, `tested_copy` is the finish time of the copy that was tested, such as `2026-06-09 02:10`.
 
-Windows paths can differ in capital letters or a trailing slash. A copy of a parent folder counts for a folder inside it. A skipped item is harmless only when it is a full path of the same kind as the needed folder and is clearly outside it. A wildcard is judged by the folder in front of it. `COMPLETED WITH WARNINGS` with an empty `skipped` cell is not proof. Each row must have the same number of cells as the header, and each heading must be unique.
+Windows paths can differ in capital letters or a trailing slash. A copy of a parent folder counts for a folder inside it. `D:` means the whole drive. A skipped item is harmless only when it is a full path of the same kind as the needed folder and is clearly outside it. A drive letter and a network path are different kinds. A wildcard is judged by the folder in front of it. `COMPLETED WITH WARNINGS` with an empty `skipped` cell is not proof. Each row must have the same number of cells as the header. Extra columns are ignored, but the columns this script uses must have unique headings.
 
 ## Example output
 
@@ -79,7 +79,7 @@ This is the real output from the files in `example/`, checked as of 2026-06-09 1
 Checked as of 2026-06-09 12:05, looking back 26 hours.
 
 BOOKS-02 (C3D4)
-  D:\Shares: the last job failed (disk is full), and there is no usable cloud copy in the last 26 hours.
+  D:\Shares: the last job failed (disk is full). There is no finished copy of this folder.
 
 FILES-03 (E5F6)
   C:\Books: the copy from 2026-06-09 01:18 skipped C:\Books.
@@ -88,16 +88,16 @@ DESK-04 (7788)
   D:\Jobs: no backup of this folder is in the log.
 
 MGR-06 (BBCC)
-  E:\Data: the cloud copy from 2026-06-09 02:14 failed its restore test, and no other copy in the last 26 hours is usable.
+  E:\Data: the copy from 2026-06-09 02:14 failed its restore test.
 
 SHOP-07 (DDEE)
-  D:\Jobs: a backup is still running (started 2026-06-09 09:50). The last finished copy is from 2026-06-08 04:20.
+  D:\Jobs: a backup is still running (started 2026-06-09 09:50). The last finished copy, from 2026-06-08 04:20, finished more than 26 hours ago.
 
 SHOP-08 (FF00)
   C:\Users: the copy from 2026-06-09 01:05 is local, not in the cloud.
 
 FRONT-09 (1234)
-  E:\Data: the copy from 2026-06-09 01:33 saved D:\Data, not this folder.
+  E:\Data: no log line is about this folder. A recent copy saved D:\Data.
 
 FRONT-10 (5678)
   C:\Users: no backup of this folder is in the log.
