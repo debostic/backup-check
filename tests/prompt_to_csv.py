@@ -59,7 +59,7 @@ def parse_prompt(text):
             "tested_copy": "",
         }
         if status.startswith("RESTORE TEST"):
-            entry["tested_copy"] = tail
+            entry["tested_copy"] = tail[8:].strip() if tail.lower().startswith("copy of ") else tail
         else:
             dest = re.match(
                 r"^(cloud|local)\s+(.+?)\s+(\d[\d,]* files.*|connection timed out|disk is full|\d+% done)$",
