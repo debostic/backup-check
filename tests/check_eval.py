@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 """Convert an eval prompt, run backup-check, and compare the key."""
-from __future__ import print_function
-
 import argparse
 import json
 import os
@@ -40,7 +38,8 @@ def run_one(prompt, key_path, python):
     if check.returncode not in (0, 1):
         raise SystemExit("backup_check failed: %s%s" % (out.decode("utf-8"), err.decode("utf-8")))
     got = set(json.loads(out.decode("utf-8"))["not_safe"])
-    want = set(json.loads(open(key_path).read())["not_safe"])
+    with open(key_path, encoding="utf-8") as handle:
+        want = set(json.loads(handle.read())["not_safe"])
     if got != want:
         missed = sorted(want - got)
         extra = sorted(got - want)

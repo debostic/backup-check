@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Checks for the last review. Each test is one numbered item."""
-from __future__ import print_function
+"""Checks path wording, non-path items, and CSV error messages."""
 
 import json
 import os
@@ -20,9 +19,9 @@ def write_pair(needs_text, log_text):
     folder = tempfile.mkdtemp()
     needs = os.path.join(folder, "needs.csv")
     log = os.path.join(folder, "log.csv")
-    with open(needs, "w") as handle:
+    with open(needs, "w", encoding="utf-8") as handle:
         handle.write(needs_text)
-    with open(log, "w") as handle:
+    with open(log, "w", encoding="utf-8") as handle:
         handle.write(log_text)
     return needs, log
 
@@ -43,8 +42,8 @@ def reasons_for(payload, folder):
     return [reason for reason in payload["computers"][0]["reasons"] if reason.startswith(folder + ":")]
 
 
-class Round4Tests(unittest.TestCase):
-    def test_01_short_name_with_extension_is_not_proof(self):
+class PathWordingTests(unittest.TestCase):
+    def test_short_name_with_extension_is_not_proof(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,D:\\MyData Files.old\n",
             LOG_HEADER
@@ -54,7 +53,7 @@ class Round4Tests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(payload["not_safe"], ["AA01"])
 
-    def test_02_non_path_item_matches_the_same_text(self):
+    def test_non_path_item_matches_the_same_text(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,System State\n",
             LOG_HEADER + "2026-06-09 01:00,PC-1,AA01,COMPLETED,cloud,system state,,ok,\n",
@@ -71,7 +70,7 @@ class Round4Tests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(payload["not_safe"], ["AA01"])
 
-    def test_03_unplaceable_skip_is_not_about_every_folder(self):
+    def test_unplaceable_skip_is_not_about_every_folder(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,D:\\SQL; D:\\Shares\n",
             LOG_HEADER
@@ -94,7 +93,7 @@ class Round4Tests(unittest.TestCase):
         self.assertNotIn("running", shares)
         self.assertNotIn("%temp%", shares)
 
-    def test_04_untrusted_report_does_not_say_all_safe(self):
+    def test_untrusted_report_does_not_say_all_safe(self):
         code, text, _, _ = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\nPC-2,BB02,C:\\Users\n",
             LOG_HEADER
@@ -109,7 +108,7 @@ class Round4Tests(unittest.TestCase):
         self.assertNotIn("all 2 computers are safe", lines[1].lower())
         self.assertIn("no computer is marked unsafe so far", lines[1].lower())
 
-    def test_05_reason_names_every_problem_with_the_copy(self):
+    def test_reason_names_every_problem_with_the_copy(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER
@@ -120,7 +119,7 @@ class Round4Tests(unittest.TestCase):
         self.assertIn("local", reason)
         self.assertTrue("26 hours" in reason or "too old" in reason or "more than" in reason)
 
-    def test_06_csv_errors_are_plain_and_name_the_line(self):
+    def test_csv_errors_are_plain_and_name_the_line(self):
         needs, log = write_pair(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER + '2026-06-09 01:00,PC-1,AA01,COMPLETED,cloud,C:\\Users,,"half a note,\n',
@@ -154,7 +153,7 @@ class Round4Tests(unittest.TestCase):
         self.assertIn("line", text)
         self.assertTrue("too long" in text or "too large" in text)
 
-    def test_07_name_mismatch_ignores_capitals(self):
+    def test_name_mismatch_ignores_capitals(self):
         code, text, _, _ = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER + "2026-06-09 01:00,pc-1,AA01,COMPLETED,cloud,C:\\Users,,ok,\n",

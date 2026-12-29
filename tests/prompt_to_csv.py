@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 """Turn a backups prompt.md from the public eval into needs.csv and log.csv."""
-from __future__ import print_function
-
 import argparse
 import csv
 import os
@@ -79,7 +77,7 @@ def parse_prompt(text):
 
 
 def write_csv(path, fieldnames, rows):
-    with open(path, "w", newline="") as handle:
+    with open(path, "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows)
@@ -90,7 +88,8 @@ def main(argv=None):
     parser.add_argument("prompt", help="path to prompt.md")
     parser.add_argument("outdir", help="folder for needs.csv and log.csv")
     args = parser.parse_args(argv)
-    computers, entries = parse_prompt(open(args.prompt).read())
+    with open(args.prompt, encoding="utf-8") as handle:
+        computers, entries = parse_prompt(handle.read())
     if not os.path.isdir(args.outdir):
         os.makedirs(args.outdir)
     write_csv(os.path.join(args.outdir, "needs.csv"), ["name", "hardware_id", "folders"], computers)

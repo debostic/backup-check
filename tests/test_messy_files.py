@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 """Checks for untidy spreadsheet cells, notes, and hardware IDs."""
-from __future__ import print_function
-
 import csv
 import json
 import os

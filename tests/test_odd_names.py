@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 """Checks for ordinary folder names with odd characters, and for true reasons."""
-from __future__ import print_function
-
 import csv
 import json
 import os

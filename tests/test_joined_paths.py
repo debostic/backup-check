@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 """Checks for Mac and Linux paths joined by an odd space or a colon."""
-from __future__ import print_function
-
 import csv
 import os
 import subprocess

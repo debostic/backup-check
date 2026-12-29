@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Checks for the second review. Each test is one numbered item."""
-from __future__ import print_function
+"""Checks that each folder's reason stays tied to that folder."""
 
 import json
 import os
@@ -22,9 +21,9 @@ def write_pair(needs_text, log_text):
     folder = tempfile.mkdtemp()
     needs = os.path.join(folder, "needs.csv")
     log = os.path.join(folder, "log.csv")
-    with open(needs, "w") as handle:
+    with open(needs, "w", encoding="utf-8") as handle:
         handle.write(needs_text)
-    with open(log, "w") as handle:
+    with open(log, "w", encoding="utf-8") as handle:
         handle.write(log_text)
     return needs, log
 
@@ -45,8 +44,8 @@ def reasons_for(payload, folder):
     return [reason for reason in payload["computers"][0]["reasons"] if reason.startswith(folder + ":")]
 
 
-class Round3Tests(unittest.TestCase):
-    def test_01_failed_sql_job_is_not_blamed_on_shares(self):
+class FolderReasonTests(unittest.TestCase):
+    def test_failed_sql_job_is_not_blamed_on_shares(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + TWO,
             LOG_HEADER
@@ -59,7 +58,7 @@ class Round3Tests(unittest.TestCase):
         self.assertNotIn("disk is full", shares)
         self.assertNotIn("last job failed", shares)
 
-    def test_02_running_sql_job_is_not_blamed_on_shares(self):
+    def test_running_sql_job_is_not_blamed_on_shares(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + TWO,
             LOG_HEADER + "2026-06-09 09:00,PC-1,AA01,RUNNING,cloud,D:\\SQL,,40% done,\n",
@@ -70,7 +69,7 @@ class Round3Tests(unittest.TestCase):
         self.assertIn("running", sql)
         self.assertNotIn("running", shares)
 
-    def test_03_shares_skip_is_not_hidden_by_later_sql_copy(self):
+    def test_shares_skip_is_not_hidden_by_later_sql_copy(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + TWO,
             LOG_HEADER
@@ -81,7 +80,7 @@ class Round3Tests(unittest.TestCase):
         self.assertIn("D:\\Shares\\HR", shares)
         self.assertNotIn("saved D:\\SQL", shares)
 
-    def test_04_local_shares_copy_is_not_hidden_by_later_sql_copy(self):
+    def test_local_shares_copy_is_not_hidden_by_later_sql_copy(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + TWO,
             LOG_HEADER
@@ -92,7 +91,7 @@ class Round3Tests(unittest.TestCase):
         self.assertIn("local", shares)
         self.assertNotIn("saved d:\\sql", shares)
 
-    def test_05_failed_shares_job_is_not_hidden_by_later_sql_copy(self):
+    def test_failed_shares_job_is_not_hidden_by_later_sql_copy(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + TWO,
             LOG_HEADER
@@ -103,7 +102,7 @@ class Round3Tests(unittest.TestCase):
         self.assertIn("access denied", shares)
         self.assertNotIn("saved d:\\sql", shares)
 
-    def test_06_running_reason_says_last_copy_was_local(self):
+    def test_running_reason_says_last_copy_was_local(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER
@@ -114,7 +113,7 @@ class Round3Tests(unittest.TestCase):
         self.assertIn("running", reason)
         self.assertIn("local", reason)
 
-    def test_07_old_failed_restore_test_is_not_called_usable(self):
+    def test_old_failed_restore_test_is_not_called_usable(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER
@@ -125,7 +124,7 @@ class Round3Tests(unittest.TestCase):
         self.assertIn("restore test", reason)
         self.assertNotIn("usable", reason)
 
-    def test_08_failed_job_reason_mentions_old_restore_failure(self):
+    def test_failed_job_reason_mentions_old_restore_failure(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER
@@ -137,7 +136,7 @@ class Round3Tests(unittest.TestCase):
         self.assertIn("disk is full", reason)
         self.assertIn("restore test", reason)
 
-    def test_09_wildcard_is_judged_by_the_folder_before_it(self):
+    def test_wildcard_is_judged_by_the_folder_before_it(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER + "2026-06-09 01:00,PC-1,AA01,COMPLETED WITH WARNINGS,cloud,C:\\Users,C:\\U*,warn,\n",
@@ -145,7 +144,7 @@ class Round3Tests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(payload["not_safe"], ["AA01"])
 
-    def test_10_network_paths_are_not_treated_as_drive_letters(self):
+    def test_network_paths_are_not_treated_as_drive_letters(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER
@@ -162,7 +161,7 @@ class Round3Tests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(payload["not_safe"], ["AA01"])
 
-    def test_11_csv_errors_exit_2_without_a_traceback(self):
+    def test_csv_errors_exit_2_without_a_traceback(self):
         needs, log = write_pair(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER
@@ -194,7 +193,7 @@ class Round3Tests(unittest.TestCase):
         self.assertNotIn(b"Traceback", err)
         self.assertTrue(err.strip())
 
-    def test_12_mac_folder_names_match_after_unicode_normalization(self):
+    def test_mac_folder_names_match_after_unicode_normalization(self):
         nfc = unicodedata.normalize("NFC", "/Users/jos\u00e9")
         nfd = unicodedata.normalize("NFD", "/Users/jos\u00e9")
         self.assertNotEqual(nfc, nfd)
@@ -206,7 +205,7 @@ class Round3Tests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(payload["not_safe"], ["AA01"])
 
-    def test_13_extra_spreadsheet_columns_are_ignored(self):
+    def test_extra_spreadsheet_columns_are_ignored(self):
         code, _, err, payload = run_check(
             "name,hardware_id,folders,,\nPC-1,AA01,C:\\Users,,\n",
             LOG_HEADER + "2026-06-09 01:00,PC-1,AA01,COMPLETED,cloud,C:\\Users,,ok,\n",
@@ -221,7 +220,7 @@ class Round3Tests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(payload["not_safe"], [])
 
-    def test_14_temp_files_with_tilde_can_be_clearly_outside(self):
+    def test_temp_files_with_tilde_can_be_clearly_outside(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER
@@ -238,7 +237,7 @@ class Round3Tests(unittest.TestCase):
         )
         self.assertEqual(code, 1)
 
-    def test_15_long_path_prefix_is_converted_then_judged(self):
+    def test_long_path_prefix_is_converted_then_judged(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER
@@ -255,7 +254,7 @@ class Round3Tests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(payload["not_safe"], [])
 
-    def test_16_drive_letter_means_the_whole_drive(self):
+    def test_drive_letter_means_the_whole_drive(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,D:\n",
             LOG_HEADER
@@ -272,7 +271,7 @@ class Round3Tests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(payload["not_safe"], ["AA01"])
 
-    def test_17_missing_needs_wording(self):
+    def test_missing_needs_wording(self):
         code, _, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n,BB02,\n",
             LOG_HEADER + "2026-06-09 01:00,PC-1,AA01,COMPLETED,cloud,C:\\Users,,ok,\n",
@@ -283,7 +282,7 @@ class Round3Tests(unittest.TestCase):
         self.assertNotIn("a folders", reasons)
         self.assertIn("folders", reasons)
 
-    def test_18_untrusted_report_still_shows_the_unsafe_count(self):
+    def test_untrusted_report_still_shows_the_unsafe_count(self):
         code, text, _, _ = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\nPC-2,BB02,C:\\Users\n",
             LOG_HEADER
@@ -296,7 +295,7 @@ class Round3Tests(unittest.TestCase):
         self.assertIn("not safe", lines[1].lower())
         self.assertIn("1 of 2", lines[1])
 
-    def test_19_name_mismatch_is_listed_under_also_check(self):
+    def test_name_mismatch_is_listed_under_also_check(self):
         code, text, _, payload = run_check(
             NEEDS_HEADER + "PC-1,AA01,C:\\Users\n",
             LOG_HEADER + "2026-06-09 01:00,RENAMED,AA01,COMPLETED,cloud,C:\\Users,,ok,\n",

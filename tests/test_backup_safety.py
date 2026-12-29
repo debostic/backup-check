@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 """Hand-written checks for backup_check.py. No eval folder required."""
-from __future__ import print_function
-
 import json
 import os
 import subprocess
@@ -21,10 +19,10 @@ def run_check(needs_rows, log_rows, extra=None, expect_json=True):
     folder = tempfile.mkdtemp()
     needs = os.path.join(folder, "needs.csv")
     log = os.path.join(folder, "log.csv")
-    with open(needs, "w") as handle:
+    with open(needs, "w", encoding="utf-8") as handle:
         handle.write(NEEDS_HEADER)
         handle.write("".join(needs_rows))
-    with open(log, "w") as handle:
+    with open(log, "w", encoding="utf-8") as handle:
         handle.write(LOG_HEADER)
         handle.write("".join(log_rows))
     cmd = [sys.executable, SCRIPT, needs, log, "--now", NOW] + extra
