@@ -24,6 +24,10 @@ NEEDS_COLS = ("name", "hardware_id", "folders")
 LOG_COLS = ("time", "name", "hardware_id", "status", "where", "folders", "skipped", "note", "tested_copy")
 TIME_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S")
 MAX_HOURS = 24 * 366 * 100
+FAKE_IDS = {
+    "n/a", "na", "none", "null", "unknown", "invalid", "not available", "not applicable",
+    "not specified", "default string", "system serial number", "to be filled by o.e.m.",
+}
 
 
 class FileError(Exception):
@@ -40,8 +44,68 @@ def parse_time(text):
     return None
 
 
-def split_paths(text):
-    return [part.strip() for part in (text or "").split(";") if part.strip()]
+def one_line(text):
+    return " ".join((text or "").split())
+
+
+def split_items(text, skipped=False):
+    pattern = r"[;\r\n,\t|]+" if skipped else r"[;\r\n]+"
+    return [part.strip() for part in re.split(pattern, text or "") if part.strip()]
+
+
+def fake_hardware_id(value):
+    text = (value or "").strip()
+    if not text:
+        return False
+    if text.casefold() in FAKE_IDS:
+        return True
+    letters = [ch for ch in text if ch.isalnum()]
+    if not letters or all(ch == "0" for ch in letters):
+        return True
+    return bool(re.fullmatch(r"[+-]?\d+\.\d+[eE][+-]?\d+", text))
+
+
+def looks_like_several(item):
+    item = expand_long_path(item).replace("\t", " ").strip()
+    if not item:
+        return False
+    windows = bool(re.match(r"^[A-Za-z]:", item) or item.startswith(("\\\\", "//")))
+    if windows:
+        body = item[2:]
+        if ":" in body or "\\\\" in body or "//" in body:
+            return True
+    for part in re.split(r"[\\/]", item):
+        if part.endswith(" ") or (part and part[-1] in ",|&+"):
+            return True
+    if item.startswith("/") and (re.search(r'[,|;&+]["\']?/', item) or '"/' in item or "'/" in item):
+        return True
+    return False
+
+
+def has_dot_part(path):
+    return any(part in (".", "..") for part in re.split(r"[\\/]", expand_long_path(path)))
+
+
+def skip_view(text):
+    chars = []
+    for ch in canon(text):
+        if unicodedata.category(ch) == "Cf":
+            continue
+        chars.append(" " if ch.isspace() else ch)
+    return "".join(chars).strip()
+
+
+def cut_note(item):
+    cut = len(item)
+    for marker in (" (", " [", " - ", " – "):
+        at = item.find(marker)
+        if at != -1:
+            cut = min(cut, at)
+    start = 2 if re.match(r"^[A-Za-z]:", item) else 0
+    at = item.find(":", start)
+    if at != -1:
+        cut = min(cut, at)
+    return item[:cut].rstrip()
 
 
 def canon(path):
@@ -143,16 +207,32 @@ def wildcard_base(path):
     return folder
 
 
+def skip_covers(copied, needed):
+    copied, needed = skip_view(copied), skip_view(needed)
+    if path_kind(copied) is None and path_kind(needed) is None:
+        return copied.casefold() == needed.casefold()
+    return path_covers(copied, needed, fold=True)
+
+
 def skip_blocks(skipped, needed):
     """True when this skip means the copy is not proof for the needed folder."""
-    skipped, needed = canon(skipped), canon(needed)
+    if looks_like_several(skipped) or has_dot_part(skipped):
+        return True
+    skipped, needed = skip_view(skipped), skip_view(needed)
     if not skipped or not needed:
+        return True
+    cut = cut_note(skipped)
+    if cut and (skip_covers(cut, needed) or skip_covers(needed, cut)):
         return True
     base = wildcard_base(skipped)
     candidate = base if base is not None else skipped
     if base is not None and not candidate:
         return True
-    if not comparable(candidate, needed):
+    if not comparable(candidate, needed) and not (
+        path_kind(candidate) is None and path_kind(needed) is None
+    ):
+        return True
+    if path_kind(needed) is None:
         return True
     if unclean_path(candidate) or (base is None and unclean_path(skipped)):
         return True
@@ -232,11 +312,16 @@ def load_needs(path):
         raise FileError("%s has no computers." % path)
     computers = []
     for row in rows:
-        folders = split_paths(row.get("folders", ""))
+        raw_id = row.get("hardware_id", "")
+        fake = fake_hardware_id(raw_id)
+        hardware_id = "" if fake else raw_id
+        folders = split_items(row.get("folders", ""))
         computers.append({
             "name": row.get("name", ""),
-            "hardware_id": row.get("hardware_id", ""),
-            "hw_key": row.get("hardware_id", "").casefold(),
+            "hardware_id": hardware_id,
+            "raw_id": raw_id,
+            "fake_id": fake,
+            "hw_key": hardware_id.casefold(),
             "folders": folders,
             "line": row["_line"],
         })
@@ -251,13 +336,14 @@ def load_log(path):
             "time_text": row.get("time", ""),
             "when": parse_time(row.get("time", "")),
             "name": row.get("name", ""),
-            "hardware_id": row.get("hardware_id", ""),
-            "hw_key": row.get("hardware_id", "").casefold(),
+            "hardware_id": "" if fake_hardware_id(row.get("hardware_id", "")) else row.get("hardware_id", ""),
+            "raw_id": row.get("hardware_id", ""),
+            "hw_key": ("" if fake_hardware_id(row.get("hardware_id", "")) else row.get("hardware_id", "")).casefold(),
             "status": " ".join(row.get("status", "").split()).upper(),
             "where": row.get("where", "").strip().lower(),
-            "folders": split_paths(row.get("folders", "")),
-            "skipped": split_paths(row.get("skipped", "")),
-            "note": row.get("note", ""),
+            "folders": split_items(row.get("folders", "")),
+            "skipped": split_items(row.get("skipped", ""), skipped=True),
+            "note": one_line(row.get("note", "")),
             "tested_copy": parse_time(row.get("tested_copy", "")),
         })
     return entries
@@ -287,24 +373,6 @@ def check(computers, entries, now, hours):
     unknown_ids = sorted({e["hardware_id"] for e in entries if e["hw_key"] and e["hw_key"] not in listed})
     if unknown_ids:
         notes.append("The log has hardware IDs that are not on the needs list: %s." % ", ".join(unknown_ids))
-    listed_names = {}
-    for computer in computers:
-        if computer["hw_key"] and computer["name"]:
-            listed_names.setdefault(computer["hw_key"], computer["name"])
-    seen_mismatch = set()
-    for entry in entries:
-        if not in_window(entry["when"], window_start, now) or entry["hw_key"] not in listed_names:
-            continue
-        listed_name = listed_names[entry["hw_key"]]
-        if entry["name"] and entry["name"].casefold() != listed_name.casefold():
-            key = (entry["hardware_id"], entry["name"], listed_name)
-            if key not in seen_mismatch:
-                seen_mismatch.add(key)
-                notes.append(
-                    "Hardware ID %s is named %s in the log and %s on the needs list."
-                    % (entry["hardware_id"], entry["name"], listed_name)
-                )
-
     copies_by_hw, failed_tests, problems = {}, {}, {hw: [] for hw in listed}
 
     def issue(hw, message, tied=True):
@@ -321,7 +389,11 @@ def check(computers, entries, now, hours):
         old = dated and entry["when"] < window_start
         if not entry["hardware_id"]:
             if not old:
-                issue(hw, "Log line %d has a blank hardware ID, so it was not matched to a computer." % line, tied=False)
+                shown = entry.get("raw_id") or ""
+                if shown:
+                    issue(hw, "Log line %d has hardware ID %s, which isn't a real ID, so it was not matched to a computer." % (line, shown), tied=False)
+                else:
+                    issue(hw, "Log line %d has a blank hardware ID, so it was not matched to a computer." % line, tied=False)
             continue
         if not dated:
             issue(hw, "Log line %d for %s has a bad or blank date (%s)." % (line, label, entry["time_text"] or "blank"))
@@ -331,8 +403,19 @@ def check(computers, entries, now, hours):
             continue
         if old:
             if entry["status"] in DONE + ("FAILED", "RUNNING"):
+                entry = dict(entry)
+                entry["folders"] = [item for item in entry["folders"] if not looks_like_several(item) and not has_dot_part(item)]
                 copies_by_hw.setdefault(hw, []).append(entry)
             continue
+        bad = [item for item in entry["folders"] if looks_like_several(item)]
+        if bad:
+            issue(hw, "Log line %d: %s looks like more than one folder. Separate folders with a semicolon." % (line, bad[0]))
+            entry = dict(entry)
+            entry["folders"] = [item for item in entry["folders"] if item not in bad]
+        dotted = [item for item in entry["folders"] if has_dot_part(item)]
+        if dotted:
+            entry = dict(entry)
+            entry["folders"] = [item for item in entry["folders"] if item not in dotted]
         if not entry["status"]:
             issue(hw, "Log line %d for %s has a blank status." % (line, label))
             continue
@@ -364,15 +447,44 @@ def check(computers, entries, now, hours):
         elif entry["status"] == "RESTORE TEST FAILED":
             failed_tests.setdefault(hw, set()).add(entry["tested_copy"])
 
+    names_by_hw = {}
+    for entry in entries:
+        if not in_window(entry["when"], window_start, now) or not entry["hw_key"] or not entry["name"]:
+            continue
+        names_by_hw.setdefault(entry["hw_key"], [])
+        if entry["name"].casefold() not in [name.casefold() for name in names_by_hw[entry["hw_key"]]]:
+            names_by_hw[entry["hw_key"]].append(entry["name"])
+    listed_names = {}
+    for computer in computers:
+        if computer["hw_key"] and computer["name"]:
+            listed_names.setdefault(computer["hw_key"], computer["name"])
+    for hw, names in names_by_hw.items():
+        if hw in listed_names and len(names) == 1 and names[0].casefold() != listed_names[hw].casefold():
+            shown = next(computer["hardware_id"] for computer in computers if computer["hw_key"] == hw)
+            notes.append("Hardware ID %s is named %s in the log and %s on the needs list." % (
+                shown, names[0], listed_names[hw]))
+
     results = []
     for computer in computers:
         reasons = missing_needs(computer)
         hw = computer["hw_key"]
+        if computer.get("fake_id"):
+            reasons.append("Hardware ID %s isn't a real ID." % computer.get("raw_id"))
+        for folder in computer["folders"]:
+            if looks_like_several(folder):
+                reasons.append("%s looks like more than one folder. Separate folders with a semicolon." % folder)
+            elif has_dot_part(folder):
+                reasons.append("%s isn't a plain path." % folder)
         if hw in duplicates:
             reasons.append("This hardware ID is listed more than once, so I can't tell which computer the log belongs to.")
+        if hw and len(names_by_hw.get(hw, [])) > 1:
+            reasons.append("Hardware ID %s appears under two names in the log: %s." % (
+                computer["hardware_id"], " and ".join(names_by_hw[hw])))
         reasons.extend(problems.get(hw, []))
         copies, failed = copies_by_hw.get(hw, []), failed_tests.get(hw, set())
         for folder in computer["folders"]:
+            if looks_like_several(folder) or has_dot_part(folder):
+                continue
             if not folder_is_safe(folder, copies, failed, window_start, now):
                 reasons.append(explain_folder(folder, copies, failed, window_start, now, hours))
         results.append({
@@ -438,8 +550,11 @@ def why_not_good(copy, folder, failed, window_start, now, hours):
         bits.append("skipped %s" % ", ".join(blocked))
     elif not any(item_covers(item, folder) for item in copy["folders"]):
         bits.append("saved %s, not this folder" % (", ".join(copy["folders"]) or "nothing"))
-    if copy["where"] != "cloud":
-        bits.append("is %s, not in the cloud" % (copy["where"] or "somewhere unknown"))
+    where = one_line(copy["where"])
+    if where == "local":
+        bits.append("is local, not in the cloud")
+    elif where != "cloud":
+        bits.append("says where is %s, which is neither cloud nor local" % (where or "blank"))
     if copy["when"] in failed:
         bits.append("failed its restore test")
     if copy["when"] < window_start:
@@ -475,7 +590,7 @@ def explain_folder(folder, copies, failed, window_start, now, hours):
         return "%s: a backup is still running (started %s).%s" % (
             folder, fmt(newest["when"]), last_finished_note(folder, copies, failed, window_start, now, hours))
     if newest["status"] == "FAILED":
-        why = " (%s)" % newest["note"] if newest["note"] else ""
+        why = " (%s)" % one_line(newest["note"]) if newest["note"] else ""
         return "%s: the last job failed%s.%s" % (
             folder, why, last_finished_note(folder, copies, failed, window_start, now, hours))
     why = why_not_good(newest, folder, failed, window_start, now, hours)

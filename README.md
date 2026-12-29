@@ -68,7 +68,21 @@ time,name,hardware_id,status,where,folders,skipped,note,tested_copy
 
 Separate several folders with a semicolon. Do not use the word "and" as a separator. Status values it knows: `COMPLETED`, `COMPLETED WITH WARNINGS`, `FAILED`, `RUNNING`, `RESTORE TEST PASSED`, `RESTORE TEST FAILED`. For a restore test, `tested_copy` is the finish time of the copy that was tested, such as `2026-06-09 02:10`.
 
-Windows paths can differ in capital letters or a trailing slash. A copy of a parent folder counts for a folder inside it. `D:` means the whole drive. A skipped item is harmless only when it is a full path of the same kind as the needed folder and is clearly outside it. A drive letter and a network path are different kinds. A wildcard is judged by the folder in front of it. `COMPLETED WITH WARNINGS` with an empty `skipped` cell is not proof. Each row must have the same number of cells as the header. Extra columns are ignored, but the columns this script uses must have unique headings.
+## How it reads folders
+
+- Separate folders with a semicolon. A line break inside a `folders` or `skipped` cell also separates items.
+- In `skipped` only, a comma, a tab, or a bar `|` also separates items.
+- If one item still looks like two paths, the computer is not safe. Separate those folders with a semicolon.
+- Ordinary names such as `D:\Smith, Jones and Co` stay one folder.
+- Windows paths can differ in capital letters or a trailing slash. A parent folder covers a folder inside it. `D:` means the whole drive.
+- A skipped item is harmless only when it is a full path of the same kind as the needed folder and is clearly outside it.
+- A drive letter and a network path are different kinds. A wildcard is judged by the folder in front of it.
+- A note stuck on a skipped folder, such as `C:\Books (access denied)`, means the tool can't tell.
+- When comparing a skip with a needed folder, invisible characters are ignored and every kind of space counts as a plain space.
+- A needed folder with `.` or `..` in it is not a plain path, so that computer is not safe.
+- If neither name is a full path, the same text is the same item, ignoring capitals. Any skip on that copy means the tool can't tell.
+- `COMPLETED WITH WARNINGS` with an empty `skipped` cell is not proof.
+- Each row must have the same number of cells as the header. Extra columns are ignored. The columns this script uses must have unique headings.
 
 ## Example output
 
