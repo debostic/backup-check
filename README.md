@@ -115,7 +115,7 @@ Most products can export job history as CSV or a spreadsheet. Open that export a
 - Put the computer's hardware ID in `hardware_id`. Do not rely on the display name.
 - One log row per job. Use the time the job **finished**, not the time it started.
 - `where` must be `cloud` or `local`. A copy on a drive in the same building is `local`.
-- Put the folders the job was supposed to copy in `folders`. Put anything it skipped in `skipped`.
+- Put the folders the job was supposed to copy in `folders`. Put anything it skipped in `skipped`. Leave `skipped` empty when nothing was skipped. A word like `None` counts as something it can't place.
 - A restore test is its own row. Set `tested_copy` to the finish time of the copy that was tested.
 - Keep the header row exactly as shown. Extra columns are ignored.
 
@@ -128,6 +128,7 @@ If the export has no hardware ID, add it from your inventory before you run the 
 - Whether the computer is on, healthy, or still has those folders today.
 - Anything the log does not say. A blank cell, a status it does not know, a bad date, or a restore test that matches no copy makes the computer not safe.
 - It does not read the note, so a job that finished but copied 0 files still counts as a copy.
+- It compares paths as text, so it doesn't know when two different paths lead to the same folder, such as a mapped drive, a junction, or two shares of one folder.
 
 ## License
 

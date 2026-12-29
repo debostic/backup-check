@@ -79,7 +79,7 @@ def unclean_path(path):
     if "%" in path or path.startswith("~/") or path.startswith("~\\") or any(mark in path for mark in "*?[]"):
         return True
     parts = re.split(r"[\\/]", path)
-    if "." in parts or ".." in parts or any(re.search(r"~\d+$", part) for part in parts):
+    if "." in parts or ".." in parts or any(re.search(r"~\d", part) for part in parts):
         return True
     body = path[2:] if path.startswith("\\\\") or path.startswith("//") else path
     return "\\\\" in body or "//" in body
@@ -159,12 +159,25 @@ def skip_blocks(skipped, needed):
     return path_covers(candidate, needed, fold=True) or path_covers(needed, candidate, fold=True)
 
 
+def item_covers(copied, needed):
+    if path_kind(copied) is None and path_kind(needed) is None:
+        return canon(copied).casefold() == canon(needed).casefold()
+    return path_covers(copied, needed)
+
+
 def copy_covers(copy, needed):
     if copy["status"] == "COMPLETED WITH WARNINGS" and not copy["skipped"]:
         return False
     if any(skip_blocks(item, needed) for item in copy["skipped"]):
         return False
-    return any(path_covers(folder, needed) for folder in copy["folders"])
+    return any(item_covers(folder, needed) for folder in copy["folders"])
+
+
+def csv_problem(path, exc, line):
+    message = str(exc).lower()
+    if "field larger" in message or "larger than field limit" in message:
+        return "%s line %d has a cell that is too long to read." % (path, line)
+    return "%s has a quotation mark opened or closed in the wrong place near line %d." % (path, line)
 
 
 def read_table(path, required):
@@ -185,7 +198,7 @@ def read_table(path, required):
     except StopIteration:
         raise FileError("%s has no header row." % path)
     except csv.Error as exc:
-        raise FileError("%s has a CSV error: %s." % (path, exc))
+        raise FileError(csv_problem(path, exc, reader.line_num or 1))
     keys = [(heading or "").strip().lower() for heading in headers]
     used = [key for key in keys if key in required]
     if len(used) != len(set(used)):
@@ -209,7 +222,7 @@ def read_table(path, required):
             row["_line"] = line
             rows.append(row)
     except csv.Error as exc:
-        raise FileError("%s has a CSV error: %s." % (path, exc))
+        raise FileError(csv_problem(path, exc, reader.line_num or 1))
     return rows
 
 
@@ -283,7 +296,7 @@ def check(computers, entries, now, hours):
         if not in_window(entry["when"], window_start, now) or entry["hw_key"] not in listed_names:
             continue
         listed_name = listed_names[entry["hw_key"]]
-        if entry["name"] and entry["name"] != listed_name:
+        if entry["name"] and entry["name"].casefold() != listed_name.casefold():
             key = (entry["hardware_id"], entry["name"], listed_name)
             if key not in seen_mismatch:
                 seen_mismatch.add(key)
@@ -398,32 +411,39 @@ def folder_is_safe(folder, copies, failed, window_start, now):
     return False
 
 
+def skip_overlaps(skipped, folder):
+    skipped, folder = canon(skipped), canon(folder)
+    base = wildcard_base(skipped)
+    candidate = base if base is not None else skipped
+    if not candidate or not comparable(candidate, folder):
+        return False
+    if unclean_path(candidate) or (base is None and unclean_path(skipped)):
+        return False
+    return path_covers(candidate, folder, fold=True) or path_covers(folder, candidate, fold=True)
+
+
 def line_about(copy, folder):
-    if any(path_covers(item, folder) or path_covers(folder, item) for item in copy["folders"]):
+    if any(item_covers(item, folder) or item_covers(folder, item) for item in copy["folders"]):
         return True
-    return any(skip_blocks(item, folder) or path_covers(item, folder) or path_covers(folder, item) for item in copy["skipped"])
+    return any(skip_overlaps(item, folder) for item in copy["skipped"])
 
 
 def why_not_good(copy, folder, failed, window_start, now, hours):
     """Why this finished copy is not proof for the folder, or None if it is."""
-    if copy["status"] not in DONE:
-        return "did not finish"
+    bits = []
     if copy["status"] == "COMPLETED WITH WARNINGS" and not copy["skipped"]:
-        return "finished with warnings, but the log does not say what was skipped"
+        bits.append("finished with warnings, but the log does not say what was skipped")
     blocked = [item for item in copy["skipped"] if skip_blocks(item, folder)]
     if blocked:
-        return "skipped %s" % ", ".join(blocked)
-    if not any(path_covers(item, folder) for item in copy["folders"]):
-        return "saved %s, not this folder" % (", ".join(copy["folders"]) or "nothing")
-    bits = []
+        bits.append("skipped %s" % ", ".join(blocked))
+    elif not any(item_covers(item, folder) for item in copy["folders"]):
+        bits.append("saved %s, not this folder" % (", ".join(copy["folders"]) or "nothing"))
     if copy["where"] != "cloud":
         bits.append("is %s, not in the cloud" % (copy["where"] or "somewhere unknown"))
     if copy["when"] in failed:
         bits.append("failed its restore test")
     if copy["when"] < window_start:
         bits.append("finished more than %s hours ago" % fmt_hours(hours))
-    elif copy["when"] > now:
-        bits.append("is dated after the check time")
     return ", and ".join(bits) if bits else None
 
 
@@ -477,7 +497,7 @@ def render_text(results, notes, untrusted, hours, now):
         count = "All %d computers are safe." % len(results)
     if untrusted:
         lines.append("The result can't be trusted yet: %s" % untrusted[0])
-        lines.append(count)
+        lines.append("No computer is marked unsafe so far." if not unsafe else count)
     else:
         lines.append(count)
     lines.append("Checked as of %s, looking back %s hours." % (fmt(now), fmt_hours(hours)))
