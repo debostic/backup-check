@@ -62,7 +62,7 @@ def fake_hardware_id(value):
     letters = [ch for ch in text if ch.isalnum()]
     if not letters or all(ch == "0" for ch in letters):
         return True
-    return bool(re.fullmatch(r"[+-]?\d+\.\d+[eE][+-]?\d+", text))
+    return bool(re.fullmatch(r"[+-]?\d+(\.\d+)?[eE]\+\d+", text) or re.fullmatch(r"[+-]?\d+\.\d+[eE]-?\d+", text))
 
 
 def looks_like_several(item):
@@ -74,12 +74,7 @@ def looks_like_several(item):
         body = item[2:]
         if ":" in body or "\\\\" in body or "//" in body:
             return True
-    for part in re.split(r"[\\/]", item):
-        if part.endswith(" ") or (part and part[-1] in ",|&+"):
-            return True
-    if item.startswith("/") and (re.search(r'[,|;&+]["\']?/', item) or '"/' in item or "'/" in item):
-        return True
-    return False
+    return bool(re.search(r'[ ,|]["\']?[/\\]', item))
 
 
 def has_dot_part(path):
@@ -95,17 +90,17 @@ def skip_view(text):
     return "".join(chars).strip()
 
 
-def cut_note(item):
-    cut = len(item)
-    for marker in (" (", " [", " - ", " – "):
-        at = item.find(marker)
-        if at != -1:
-            cut = min(cut, at)
-    start = 2 if re.match(r"^[A-Za-z]:", item) else 0
-    at = item.find(":", start)
-    if at != -1:
-        cut = min(cut, at)
-    return item[:cut].rstrip()
+def note_starts(item):
+    starts = []
+    drive = 2 if re.match(r"^[A-Za-z]:", item) else 0
+    for i, ch in enumerate(item):
+        if i >= drive and ch == ":":
+            starts.append(i)
+        elif ch in "([{<":
+            starts.append(i)
+        elif ch == " " and i + 1 < len(item) and not item[i + 1].isalnum():
+            starts.append(i)
+    return starts
 
 
 def canon(path):
@@ -171,7 +166,8 @@ def norm_path(path, fold=False):
     if not path:
         return ""
     if is_windows_path(path):
-        path = path.replace("/", "\\").casefold()
+        path = path.replace("/", "\\")
+        path = path.casefold() if fold else path.lower()
         if len(path) == 2 and path[1] == ":":
             return path + "\\"
         return path.rstrip("\\") if len(path) > 3 else path
@@ -208,10 +204,7 @@ def wildcard_base(path):
 
 
 def skip_covers(copied, needed):
-    copied, needed = skip_view(copied), skip_view(needed)
-    if path_kind(copied) is None and path_kind(needed) is None:
-        return copied.casefold() == needed.casefold()
-    return path_covers(copied, needed, fold=True)
+    return path_covers(skip_view(copied), skip_view(needed), fold=True)
 
 
 def skip_blocks(skipped, needed):
@@ -219,20 +212,17 @@ def skip_blocks(skipped, needed):
     if looks_like_several(skipped) or has_dot_part(skipped):
         return True
     skipped, needed = skip_view(skipped), skip_view(needed)
-    if not skipped or not needed:
+    if not skipped or not needed or path_kind(needed) is None:
         return True
-    cut = cut_note(skipped)
-    if cut and (skip_covers(cut, needed) or skip_covers(needed, cut)):
-        return True
+    for start in note_starts(skipped):
+        prefix = skipped[:start].rstrip()
+        if prefix and (skip_covers(prefix, needed) or skip_covers(needed, prefix)):
+            return True
     base = wildcard_base(skipped)
     candidate = base if base is not None else skipped
     if base is not None and not candidate:
         return True
-    if not comparable(candidate, needed) and not (
-        path_kind(candidate) is None and path_kind(needed) is None
-    ):
-        return True
-    if path_kind(needed) is None:
+    if not comparable(candidate, needed):
         return True
     if unclean_path(candidate) or (base is None and unclean_path(skipped)):
         return True
@@ -240,6 +230,8 @@ def skip_blocks(skipped, needed):
 
 
 def item_covers(copied, needed):
+    if looks_like_several(copied) or has_dot_part(copied):
+        return False
     if path_kind(copied) is None and path_kind(needed) is None:
         return canon(copied).casefold() == canon(needed).casefold()
     return path_covers(copied, needed)
@@ -331,14 +323,16 @@ def load_needs(path):
 def load_log(path):
     entries = []
     for row in read_table(path, LOG_COLS):
+        raw_id = row.get("hardware_id", "")
+        hardware_id = "" if fake_hardware_id(raw_id) else raw_id
         entries.append({
             "line": row["_line"],
             "time_text": row.get("time", ""),
             "when": parse_time(row.get("time", "")),
             "name": row.get("name", ""),
-            "hardware_id": "" if fake_hardware_id(row.get("hardware_id", "")) else row.get("hardware_id", ""),
-            "raw_id": row.get("hardware_id", ""),
-            "hw_key": ("" if fake_hardware_id(row.get("hardware_id", "")) else row.get("hardware_id", "")).casefold(),
+            "hardware_id": hardware_id,
+            "raw_id": raw_id,
+            "hw_key": hardware_id.casefold(),
             "status": " ".join(row.get("status", "").split()).upper(),
             "where": row.get("where", "").strip().lower(),
             "folders": split_items(row.get("folders", "")),
@@ -410,12 +404,9 @@ def check(computers, entries, now, hours):
         bad = [item for item in entry["folders"] if looks_like_several(item)]
         if bad:
             issue(hw, "Log line %d: %s looks like more than one folder. Separate folders with a semicolon." % (line, bad[0]))
-            entry = dict(entry)
-            entry["folders"] = [item for item in entry["folders"] if item not in bad]
         dotted = [item for item in entry["folders"] if has_dot_part(item)]
         if dotted:
-            entry = dict(entry)
-            entry["folders"] = [item for item in entry["folders"] if item not in dotted]
+            issue(hw, "Log line %d: %s isn't a plain path." % (line, dotted[0]))
         if not entry["status"]:
             issue(hw, "Log line %d for %s has a blank status." % (line, label))
             continue
@@ -429,7 +420,7 @@ def check(computers, entries, now, hours):
         if entry["status"] in DONE:
             if not entry["where"]:
                 issue(hw, "Log line %d for %s finished but does not say where the copy went." % (line, label))
-            if not entry["folders"]:
+            if not entry["folders"] and not bad and not dotted:
                 issue(hw, "Log line %d for %s finished but does not list any folders." % (line, label))
         copies_by_hw.setdefault(hw, []).append(entry)
 
@@ -469,7 +460,7 @@ def check(computers, entries, now, hours):
         reasons = missing_needs(computer)
         hw = computer["hw_key"]
         if computer.get("fake_id"):
-            reasons.append("Hardware ID %s isn't a real ID." % computer.get("raw_id"))
+            reasons.append("Needs line %d: hardware ID %s isn't a real ID." % (computer["line"], computer.get("raw_id")))
         for folder in computer["folders"]:
             if looks_like_several(folder):
                 reasons.append("%s looks like more than one folder. Separate folders with a semicolon." % folder)
@@ -478,8 +469,8 @@ def check(computers, entries, now, hours):
         if hw in duplicates:
             reasons.append("This hardware ID is listed more than once, so I can't tell which computer the log belongs to.")
         if hw and len(names_by_hw.get(hw, [])) > 1:
-            reasons.append("Hardware ID %s appears under two names in the log: %s." % (
-                computer["hardware_id"], " and ".join(names_by_hw[hw])))
+            reasons.append("Hardware ID %s appears under more than one name in the log: %s." % (
+                computer["hardware_id"], join_names(names_by_hw[hw])))
         reasons.extend(problems.get(hw, []))
         copies, failed = copies_by_hw.get(hw, []), failed_tests.get(hw, set())
         for folder in computer["folders"]:
@@ -489,18 +480,26 @@ def check(computers, entries, now, hours):
                 reasons.append(explain_folder(folder, copies, failed, window_start, now, hours))
         results.append({
             "name": computer["name"] or "(no name)",
-            "hardware_id": computer["hardware_id"] or "(no hardware ID)",
+            "hardware_id": computer["hardware_id"] or "no hardware ID",
             "safe": not reasons,
             "reasons": reasons,
         })
     return results, notes, untrusted
 
 
+def join_names(names):
+    if len(names) == 1:
+        return names[0]
+    if len(names) == 2:
+        return "%s and %s" % (names[0], names[1])
+    return "%s and %s" % (", ".join(names[:-1]), names[-1])
+
+
 def missing_needs(computer):
     missing = []
     if not computer["name"]:
         missing.append("name")
-    if not computer["hardware_id"]:
+    if not computer["hardware_id"] and not computer.get("fake_id"):
         missing.append("hardware ID")
     if not computer["folders"]:
         missing.append("folders")

@@ -184,7 +184,7 @@ class BackupCheckTests(unittest.TestCase):
             ["2026-06-09 01:00,WIN-OK,AA99,COMPLETED,cloud,C:\\Users,,ok,\n"],
         )
         self.assertEqual(code, 1)
-        self.assertEqual(ids(payload), {"(no hardware ID)"})
+        self.assertEqual(ids(payload), {"no hardware ID"})
         self.assertTrue(any(row["name"] == "WIN-04" and not row["safe"] for row in payload["computers"]))
         self.assertTrue(any(row["hardware_id"] == "AA99" and row["safe"] for row in payload["computers"]))
 

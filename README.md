@@ -68,6 +68,8 @@ time,name,hardware_id,status,where,folders,skipped,note,tested_copy
 
 Separate several folders with a semicolon. Do not use the word "and" as a separator. Status values it knows: `COMPLETED`, `COMPLETED WITH WARNINGS`, `FAILED`, `RUNNING`, `RESTORE TEST PASSED`, `RESTORE TEST FAILED`. For a restore test, `tested_copy` is the finish time of the copy that was tested, such as `2026-06-09 02:10`.
 
+`COMPLETED WITH WARNINGS` with an empty `skipped` cell is not proof. Each row must have the same number of cells as the header. Extra columns are ignored. The columns this script uses must have unique headings. A placeholder ID such as `N/A` or `To be filled by O.E.M.` counts as blank. One hardware ID under two names in the log makes that computer not safe.
+
 ## How it reads folders
 
 - Separate folders with a semicolon. A line break inside a `folders` or `skipped` cell also separates items.
@@ -81,8 +83,6 @@ Separate several folders with a semicolon. Do not use the word "and" as a separa
 - When comparing a skip with a needed folder, invisible characters are ignored and every kind of space counts as a plain space.
 - A needed folder with `.` or `..` in it is not a plain path, so that computer is not safe.
 - If neither name is a full path, the same text is the same item, ignoring capitals. Any skip on that copy means the tool can't tell.
-- `COMPLETED WITH WARNINGS` with an empty `skipped` cell is not proof.
-- Each row must have the same number of cells as the header. Extra columns are ignored. The columns this script uses must have unique headings.
 
 ## Example output
 
