@@ -65,22 +65,6 @@ def fake_hardware_id(value):
     return bool(re.fullmatch(r"[+-]?\d+(\.\d+)?[eE]\+\d+", text) or re.fullmatch(r"[+-]?\d+\.\d+[eE]-?\d+", text))
 
 
-def looks_like_several(item):
-    item = expand_long_path(item).replace("\t", " ").strip()
-    if not item:
-        return False
-    windows = bool(re.match(r"^[A-Za-z]:", item) or item.startswith(("\\\\", "//")))
-    if windows:
-        body = item[2:]
-        if ":" in body or "\\\\" in body or "//" in body:
-            return True
-    return bool(re.search(r'[ ,|]["\']?[/\\]', item))
-
-
-def has_dot_part(path):
-    return any(part in (".", "..") for part in re.split(r"[\\/]", expand_long_path(path)))
-
-
 def skip_view(text):
     chars = []
     for ch in canon(text):
@@ -88,6 +72,24 @@ def skip_view(text):
             continue
         chars.append(" " if ch.isspace() else ch)
     return "".join(chars).strip()
+
+
+def looks_like_several(item):
+    item = skip_view(expand_long_path(item))
+    if not item:
+        return False
+    windows = bool(re.match(r"^[A-Za-z]:", item) or item.startswith(("\\\\", "//")))
+    if windows:
+        body = item[2:]
+        if ":" in body or "\\\\" in body or "//" in body:
+            return True
+    if item.startswith("/") and ":/" in item:
+        return True
+    return bool(re.search(r'[ ,|]["\']?[/\\]', item))
+
+
+def has_dot_part(path):
+    return any(part in (".", "..") for part in re.split(r"[\\/]", expand_long_path(path)))
 
 
 def note_starts(item):
@@ -490,8 +492,6 @@ def check(computers, entries, now, hours):
 def join_names(names):
     if len(names) == 1:
         return names[0]
-    if len(names) == 2:
-        return "%s and %s" % (names[0], names[1])
     return "%s and %s" % (", ".join(names[:-1]), names[-1])
 
 
@@ -505,13 +505,7 @@ def missing_needs(computer):
         missing.append("folders")
     if not missing:
         return []
-    if len(missing) == 1:
-        joined = missing[0]
-    elif len(missing) == 2:
-        joined = "%s and %s" % (missing[0], missing[1])
-    else:
-        joined = "%s, and %s" % (", ".join(missing[:-1]), missing[-1])
-    return ["Needs line %d is missing %s." % (computer["line"], joined)]
+    return ["Needs line %d is missing %s." % (computer["line"], join_names(missing))]
 
 
 def folder_is_safe(folder, copies, failed, window_start, now):

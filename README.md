@@ -37,9 +37,9 @@ On Windows, use `py` instead of `python3` if that is what you have.
 
 Options:
 
-- `--hours 26` — how far back a finished copy may be
-- `--now "2026-06-09 12:05"` — check as of that time, so a morning review is repeatable
-- `--json` — machine-readable output
+- `--hours 26`: how far back a finished copy may be
+- `--now "2026-06-09 12:05"`: check as of that time, so a morning review is repeatable
+- `--json`: machine-readable output
 
 Exit codes: `0` every computer on the list is safe, `1` something is not safe or the result can't be trusted yet, `2` a file can't be used.
 
@@ -82,7 +82,7 @@ Separate several folders with a semicolon. Do not use the word "and" as a separa
 - A note stuck on a skipped folder, such as `C:\Books (access denied)`, means the tool can't tell.
 - When comparing a skip with a needed folder, invisible characters are ignored and every kind of space counts as a plain space.
 - A needed folder with `.` or `..` in it is not a plain path, so that computer is not safe.
-- If neither name is a full path, the same text is the same item, ignoring capitals. Any skip on that copy means the tool can't tell.
+- For something that isn't a path, such as `System State`, the text has to match in both files. If that copy skipped anything, the tool can't tell.
 
 ## Example output
 
@@ -143,6 +143,18 @@ If the export has no hardware ID, add it from your inventory before you run the 
 - Anything the log does not say. A blank cell, a status it does not know, a bad date, or a restore test that matches no copy makes the computer not safe.
 - It does not read the note, so a job that finished but copied 0 files still counts as a copy.
 - It compares paths as text, so it doesn't know when two different paths lead to the same folder, such as a mapped drive, a junction, or two shares of one folder.
+
+## Tests
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+`tests/check_eval.py` runs the script on the backup job from the AI model test linked at the top (240 computers, 110 not safe):
+
+```sh
+python3 tests/check_eval.py /path/to/it-ops-evals/jobs
+```
 
 ## License
 
