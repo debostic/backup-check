@@ -12,6 +12,7 @@ import json
 import math
 import re
 import sys
+import unicodedata
 from datetime import datetime, timedelta
 
 KNOWN = {
@@ -43,11 +44,30 @@ def split_paths(text):
     return [part.strip() for part in (text or "").split(";") if part.strip()]
 
 
+def canon(path):
+    return unicodedata.normalize("NFC", (path or "").strip())
+
+
+def expand_long_path(path):
+    path = canon(path)
+    for prefix in ("\\\\?\\", "//?/"):
+        if path.startswith(prefix):
+            rest = path[len(prefix):]
+            if rest[:4].upper() == "UNC\\" or rest[:4].upper() == "UNC/":
+                return "\\\\" + rest[4:]
+            if re.match(r"^[A-Za-z]:[\\/]", rest):
+                return rest
+            return path
+    return path
+
+
 def path_kind(path):
-    path = (path or "").strip()
-    if path.startswith("\\\\?\\") or path.startswith("//?/") or "globalroot" in path.casefold():
+    path = expand_long_path(path)
+    if path.startswith(("\\\\?\\", "\\\\.\\", "//?/", "//./")) or "globalroot" in path.casefold():
         return None
-    if re.match(r"^[A-Za-z]:[\\/]", path) or path.startswith("\\\\") or path.startswith("//"):
+    if path.startswith("\\\\") or path.startswith("//"):
+        return "unc"
+    if re.match(r"^[A-Za-z]:($|[\\/])", path):
         return "win"
     if path.startswith("/"):
         return "unix"
@@ -55,24 +75,38 @@ def path_kind(path):
 
 
 def unclean_path(path):
-    if any(mark in path for mark in "%~*?[]"):
+    path = expand_long_path(path)
+    if "%" in path or path.startswith("~/") or path.startswith("~\\") or any(mark in path for mark in "*?[]"):
         return True
     parts = re.split(r"[\\/]", path)
-    if "." in parts or ".." in parts:
+    if "." in parts or ".." in parts or any(re.search(r"~\d+$", part) for part in parts):
         return True
     body = path[2:] if path.startswith("\\\\") or path.startswith("//") else path
     return "\\\\" in body or "//" in body
 
 
 def is_windows_path(path):
-    return path_kind(path) == "win" or bool(re.match(r"^[A-Za-z]:", path or ""))
+    return path_kind(path) in ("win", "unc")
+
+
+def unc_server(path):
+    path = expand_long_path(path).replace("/", "\\")
+    parts = [part for part in path.split("\\") if part]
+    return parts[0].casefold() if parts else ""
+
+
+def comparable(left, right):
+    kind = path_kind(left)
+    if kind is None or kind != path_kind(right):
+        return False
+    return kind != "unc" or unc_server(left) == unc_server(right)
 
 
 def norm_path(path, fold=False):
-    path = (path or "").strip()
+    path = expand_long_path(path)
     if not path:
         return ""
-    if is_windows_path(path) or path_kind(path) == "win":
+    if is_windows_path(path):
         path = path.replace("/", "\\").casefold()
         if len(path) == 2 and path[1] == ":":
             return path + "\\"
@@ -82,6 +116,8 @@ def norm_path(path, fold=False):
 
 
 def path_covers(copied, needed, fold=False):
+    if not comparable(copied, needed):
+        return False
     copied, needed = norm_path(copied, fold), norm_path(needed, fold)
     if not copied or not needed:
         return False
@@ -93,24 +129,30 @@ def path_covers(copied, needed, fold=False):
 
 
 def wildcard_base(path):
+    path = expand_long_path(path)
     cut = min([path.find(mark) for mark in "*?[" if mark in path] or [-1])
     if cut < 0:
         return None
-    return path[:cut].rstrip("\\/")
+    prefix = path[:cut]
+    sep = "\\" if "\\" in prefix else "/" if "/" in prefix else ""
+    if not sep:
+        return ""
+    folder = prefix.rsplit(sep, 1)[0]
+    if re.match(r"^[A-Za-z]:$", folder):
+        return folder + "\\"
+    return folder
 
 
 def skip_blocks(skipped, needed):
     """True when this skip means the copy is not proof for the needed folder."""
-    skipped, needed = (skipped or "").strip(), (needed or "").strip()
+    skipped, needed = canon(skipped), canon(needed)
     if not skipped or not needed:
         return True
     base = wildcard_base(skipped)
     candidate = base if base is not None else skipped
     if base is not None and not candidate:
         return True
-    if path_kind(candidate) is None or path_kind(needed) is None:
-        return True
-    if path_kind(candidate) != path_kind(needed):
+    if not comparable(candidate, needed):
         return True
     if unclean_path(candidate) or (base is None and unclean_path(skipped)):
         return True
@@ -127,7 +169,8 @@ def copy_covers(copy, needed):
 
 def read_table(path, required):
     try:
-        raw = open(path, "rb").read()
+        with open(path, "rb") as handle:
+            raw = handle.read()
     except OSError as exc:
         raise FileError("Can't read %s: %s" % (path, exc))
     if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff") or b"\x00" in raw:
@@ -136,28 +179,37 @@ def read_table(path, required):
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise FileError("%s is not UTF-8. Save it as UTF-8 CSV and try again." % path)
-    reader = csv.reader(io.StringIO(text))
+    reader = csv.reader(io.StringIO(text), strict=True)
     try:
         headers = next(reader)
     except StopIteration:
         raise FileError("%s has no header row." % path)
+    except csv.Error as exc:
+        raise FileError("%s has a CSV error: %s." % (path, exc))
     keys = [(heading or "").strip().lower() for heading in headers]
-    if len(keys) != len(set(keys)):
-        dup = next(key for key in keys if keys.count(key) > 1)
+    used = [key for key in keys if key in required]
+    if len(used) != len(set(used)):
+        dup = next(key for key in used if used.count(key) > 1)
         raise FileError("%s has two columns with the same heading: %s." % (path, dup))
     missing = [col for col in required if col not in keys]
     if missing:
         raise FileError("%s is missing column(s): %s" % (path, ", ".join(missing)))
     rows = []
-    for cells in reader:
-        line = reader.line_num
-        if not any((cell or "").strip() for cell in cells):
-            continue
-        if len(cells) != len(headers):
-            raise FileError("%s line %d has %d cells, but the header has %d." % (path, line, len(cells), len(headers)))
-        row = {keys[i]: (cells[i] or "").strip() for i in range(len(keys))}
-        row["_line"] = line
-        rows.append(row)
+    try:
+        for cells in reader:
+            line = reader.line_num
+            if not any((cell or "").strip() for cell in cells):
+                continue
+            if len(cells) != len(headers):
+                raise FileError("%s line %d has %d cells, but the header has %d." % (path, line, len(cells), len(headers)))
+            row = {}
+            for i, key in enumerate(keys):
+                if key in required and key not in row:
+                    row[key] = (cells[i] or "").strip()
+            row["_line"] = line
+            rows.append(row)
+    except csv.Error as exc:
+        raise FileError("%s has a CSV error: %s." % (path, exc))
     return rows
 
 
@@ -222,6 +274,23 @@ def check(computers, entries, now, hours):
     unknown_ids = sorted({e["hardware_id"] for e in entries if e["hw_key"] and e["hw_key"] not in listed})
     if unknown_ids:
         notes.append("The log has hardware IDs that are not on the needs list: %s." % ", ".join(unknown_ids))
+    listed_names = {}
+    for computer in computers:
+        if computer["hw_key"] and computer["name"]:
+            listed_names.setdefault(computer["hw_key"], computer["name"])
+    seen_mismatch = set()
+    for entry in entries:
+        if not in_window(entry["when"], window_start, now) or entry["hw_key"] not in listed_names:
+            continue
+        listed_name = listed_names[entry["hw_key"]]
+        if entry["name"] and entry["name"] != listed_name:
+            key = (entry["hardware_id"], entry["name"], listed_name)
+            if key not in seen_mismatch:
+                seen_mismatch.add(key)
+                notes.append(
+                    "Hardware ID %s is named %s in the log and %s on the needs list."
+                    % (entry["hardware_id"], entry["name"], listed_name)
+                )
 
     copies_by_hw, failed_tests, problems = {}, {}, {hw: [] for hw in listed}
 
@@ -271,13 +340,14 @@ def check(computers, entries, now, hours):
     for entry in entries:
         if entry["status"] not in ("RESTORE TEST PASSED", "RESTORE TEST FAILED"):
             continue
-        if not in_window(entry["when"], window_start, now) or not entry["hardware_id"] or entry["tested_copy"] is None:
+        if entry["when"] is None or entry["when"] > now or not entry["hardware_id"] or entry["tested_copy"] is None:
             continue
         hw = entry["hw_key"]
         matches = [copy for copy in copies_by_hw.get(hw, []) if copy["status"] in DONE and copy["when"] == entry["tested_copy"]]
         if not matches:
-            issue(hw, "Restore test on line %d for %s names copy %s, which is not in the log." % (
-                entry["line"], entry["hardware_id"], fmt(entry["tested_copy"])))
+            if in_window(entry["when"], window_start, now):
+                issue(hw, "Restore test on line %d for %s names copy %s, which is not in the log." % (
+                    entry["line"], entry["hardware_id"], fmt(entry["tested_copy"])))
         elif entry["status"] == "RESTORE TEST FAILED":
             failed_tests.setdefault(hw, set()).add(entry["tested_copy"])
 
@@ -311,7 +381,13 @@ def missing_needs(computer):
         missing.append("folders")
     if not missing:
         return []
-    return ["Needs line %d is missing a %s." % (computer["line"], " and a ".join(missing))]
+    if len(missing) == 1:
+        joined = missing[0]
+    elif len(missing) == 2:
+        joined = "%s and %s" % (missing[0], missing[1])
+    else:
+        joined = "%s, and %s" % (", ".join(missing[:-1]), missing[-1])
+    return ["Needs line %d is missing %s." % (computer["line"], joined)]
 
 
 def folder_is_safe(folder, copies, failed, window_start, now):
@@ -322,73 +398,88 @@ def folder_is_safe(folder, copies, failed, window_start, now):
     return False
 
 
-def explain_folder(folder, copies, failed, window_start, now, hours):
-    recent = [copy for copy in copies if in_window(copy["when"], window_start, now)]
-    recent.sort(key=lambda copy: copy["when"], reverse=True)
-    finished = [copy for copy in copies if copy["status"] in DONE and copy_covers(copy, folder)]
+def line_about(copy, folder):
+    if any(path_covers(item, folder) or path_covers(folder, item) for item in copy["folders"]):
+        return True
+    return any(skip_blocks(item, folder) or path_covers(item, folder) or path_covers(folder, item) for item in copy["skipped"])
+
+
+def why_not_good(copy, folder, failed, window_start, now, hours):
+    """Why this finished copy is not proof for the folder, or None if it is."""
+    if copy["status"] not in DONE:
+        return "did not finish"
+    if copy["status"] == "COMPLETED WITH WARNINGS" and not copy["skipped"]:
+        return "finished with warnings, but the log does not say what was skipped"
+    blocked = [item for item in copy["skipped"] if skip_blocks(item, folder)]
+    if blocked:
+        return "skipped %s" % ", ".join(blocked)
+    if not any(path_covers(item, folder) for item in copy["folders"]):
+        return "saved %s, not this folder" % (", ".join(copy["folders"]) or "nothing")
+    bits = []
+    if copy["where"] != "cloud":
+        bits.append("is %s, not in the cloud" % (copy["where"] or "somewhere unknown"))
+    if copy["when"] in failed:
+        bits.append("failed its restore test")
+    if copy["when"] < window_start:
+        bits.append("finished more than %s hours ago" % fmt_hours(hours))
+    elif copy["when"] > now:
+        bits.append("is dated after the check time")
+    return ", and ".join(bits) if bits else None
+
+
+def last_finished_note(folder, copies, failed, window_start, now, hours):
+    finished = [copy for copy in copies if copy["status"] in DONE and line_about(copy, folder)]
     finished.sort(key=lambda copy: copy["when"], reverse=True)
-    running = next((copy for copy in recent if copy["status"] == "RUNNING"), None)
-    if running:
-        return explain_running(folder, running, finished, failed)
-    newest = recent[0] if recent else None
-    if newest and newest["status"] == "FAILED":
-        why = " (%s)" % newest["note"] if newest["note"] else ""
-        last_cloud = next((copy for copy in finished if copy["where"] == "cloud"), None)
-        if last_cloud and last_cloud["when"] < window_start:
-            return "%s: the last job failed%s. The last cloud copy finished %s, more than %s hours ago." % (
-                folder, why, fmt(last_cloud["when"]), fmt_hours(hours))
-        return "%s: the last job failed%s, and there is no usable cloud copy in the last %s hours." % (
-            folder, why, fmt_hours(hours))
-    recent_done = [copy for copy in recent if copy["status"] in DONE]
-    if recent_done:
-        copy = recent_done[0]
-        blocked = [item for item in copy["skipped"] if skip_blocks(item, folder)]
-        if copy["status"] == "COMPLETED WITH WARNINGS" and not copy["skipped"]:
-            return "%s: the copy from %s finished with warnings, but the log does not say what was skipped." % (
-                folder, fmt(copy["when"]))
-        if blocked:
-            return "%s: the copy from %s skipped %s." % (folder, fmt(copy["when"]), ", ".join(blocked))
-        if not any(path_covers(item, folder) for item in copy["folders"]):
-            copied = ", ".join(copy["folders"]) or "nothing"
-            return "%s: the copy from %s saved %s, not this folder." % (folder, fmt(copy["when"]), copied)
-        if copy["where"] != "cloud":
-            return "%s: the copy from %s is %s, not in the cloud." % (
-                folder, fmt(copy["when"]), copy["where"] or "somewhere unknown")
-        if copy["when"] in failed:
-            return "%s: the cloud copy from %s failed its restore test, and no other copy in the last %s hours is usable." % (
-                folder, fmt(copy["when"]), fmt_hours(hours))
-    last_cloud = next((copy for copy in finished if copy["where"] == "cloud" and copy["when"] not in failed), None)
-    if last_cloud:
-        return "%s: the last usable cloud copy finished %s, more than %s hours ago." % (
-            folder, fmt(last_cloud["when"]), fmt_hours(hours))
-    if copies:
-        return "%s: there is no finished cloud copy of this folder in the last %s hours." % (folder, fmt_hours(hours))
-    return "%s: no backup of this folder is in the log." % folder
-
-
-def explain_running(folder, running, finished, failed):
-    text = "%s: a backup is still running (started %s)." % (folder, fmt(running["when"]))
     if not finished:
-        return text + " There is no finished copy of this folder."
+        return " There is no finished copy of this folder."
     last = finished[0]
-    if last["when"] in failed:
-        return text + " The last finished copy, from %s, failed its restore test." % fmt(last["when"])
-    return text + " The last finished copy is from %s." % fmt(last["when"])
+    why = why_not_good(last, folder, failed, window_start, now, hours)
+    if why:
+        return " The last finished copy, from %s, %s." % (fmt(last["when"]), why)
+    return " The last finished copy is from %s." % fmt(last["when"])
+
+
+def explain_folder(folder, copies, failed, window_start, now, hours):
+    about = [copy for copy in copies if line_about(copy, folder)]
+    about.sort(key=lambda copy: copy["when"] or datetime.min, reverse=True)
+    recent = [copy for copy in about if in_window(copy["when"], window_start, now)]
+    if not about:
+        recent_done = [copy for copy in copies if copy["status"] in DONE and in_window(copy["when"], window_start, now)]
+        recent_done.sort(key=lambda copy: copy["when"], reverse=True)
+        if recent_done:
+            saved = ", ".join(recent_done[0]["folders"]) or "nothing"
+            return "%s: no log line is about this folder. A recent copy saved %s." % (folder, saved)
+        return "%s: no backup of this folder is in the log." % folder
+    newest = recent[0] if recent else about[0]
+    if newest["status"] == "RUNNING":
+        return "%s: a backup is still running (started %s).%s" % (
+            folder, fmt(newest["when"]), last_finished_note(folder, copies, failed, window_start, now, hours))
+    if newest["status"] == "FAILED":
+        why = " (%s)" % newest["note"] if newest["note"] else ""
+        return "%s: the last job failed%s.%s" % (
+            folder, why, last_finished_note(folder, copies, failed, window_start, now, hours))
+    why = why_not_good(newest, folder, failed, window_start, now, hours)
+    if why:
+        return "%s: the copy from %s %s." % (folder, fmt(newest["when"]), why)
+    return "%s: there is no finished cloud copy of this folder in the last %s hours." % (folder, fmt_hours(hours))
 
 
 def render_text(results, notes, untrusted, hours, now):
     unsafe = [row for row in results if not row["safe"]]
     lines = []
+    if unsafe and len(results) == 1:
+        count = "1 computer is not safe."
+    elif unsafe:
+        count = "%d of %d computers are not safe." % (len(unsafe), len(results))
+    elif len(results) == 1:
+        count = "1 computer is safe."
+    else:
+        count = "All %d computers are safe." % len(results)
     if untrusted:
         lines.append("The result can't be trusted yet: %s" % untrusted[0])
-    elif unsafe and len(results) == 1:
-        lines.append("1 computer is not safe.")
-    elif unsafe:
-        lines.append("%d of %d computers are not safe." % (len(unsafe), len(results)))
-    elif len(results) == 1:
-        lines.append("1 computer is safe.")
+        lines.append(count)
     else:
-        lines.append("All %d computers are safe." % len(results))
+        lines.append(count)
     lines.append("Checked as of %s, looking back %s hours." % (fmt(now), fmt_hours(hours)))
     for row in unsafe:
         lines.append("")
