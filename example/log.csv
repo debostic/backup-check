@@ -1,0 +1,17 @@
+time,name,hardware_id,status,where,folders,skipped,note,tested_copy
+2026-06-08 11:10,RECV-01,A1B2,COMPLETED WITH WARNINGS,cloud,c:\users\,C:\pagefile.sys,"2,140 files, 6.1 GB",
+2026-06-09 01:12,BOOKS-02,C3D4,COMPLETED,cloud,D:\SQL,,"4,010 files, 8.4 GB",
+2026-06-09 01:40,BOOKS-02,C3D4,FAILED,cloud,D:\Shares,,disk is full,
+2026-06-09 01:18,FILES-03,E5F6,COMPLETED WITH WARNINGS,cloud,C:\Users; C:\Books,C:\Books,"1,880 files, 3.2 GB",
+2026-06-09 01:22,DESK-04,0001,COMPLETED,cloud,D:\Jobs,,"3,300 files, 7.0 GB",
+2026-06-08 18:05,MGR-05,99AA,COMPLETED,cloud,E:\Data,,"2,050 files, 5.5 GB",
+2026-06-09 02:10,MGR-05,99AA,COMPLETED,cloud,E:\Data,,"2,110 files, 5.6 GB",
+2026-06-09 03:40,MGR-05,99AA,RESTORE TEST FAILED,,,,,2026-06-09 02:10
+2026-06-09 02:14,MGR-06,BBCC,COMPLETED,cloud,E:\Data,,"1,640 files, 4.1 GB",
+2026-06-09 04:02,MGR-06,BBCC,RESTORE TEST FAILED,,,,,2026-06-09 02:14
+2026-06-08 04:20,SHOP-07,DDEE,COMPLETED,cloud,D:\Jobs,,"2,900 files, 6.8 GB",
+2026-06-09 09:50,SHOP-07,DDEE,RUNNING,cloud,D:\Jobs,,62% done,
+2026-06-08 03:15,SHOP-08,FF00,COMPLETED,cloud,C:\Users,,"1,420 files, 3.9 GB",
+2026-06-09 01:05,SHOP-08,FF00,COMPLETED,local,C:\Users,,"1,455 files, 4.0 GB",
+2026-06-09 01:33,FRONT-09,1234,COMPLETED,cloud,D:\Data,,"0 files, 0 B",
+2026-06-09 02:00,OLD-PC,ABCD,COMPLETED,cloud,C:\Users,,"900 files, 1.1 GB",

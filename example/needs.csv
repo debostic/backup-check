@@ -1,0 +1,11 @@
+name,hardware_id,folders
+RECV-01,A1B2,C:\Users
+BOOKS-02,C3D4,D:\SQL; D:\Shares
+FILES-03,E5F6,C:\Users; C:\Books
+DESK-04,7788,D:\Jobs
+MGR-05,99AA,E:\Data
+MGR-06,BBCC,E:\Data
+SHOP-07,DDEE,D:\Jobs
+SHOP-08,FF00,C:\Users
+FRONT-09,1234,E:\Data
+FRONT-10,5678,C:\Users
