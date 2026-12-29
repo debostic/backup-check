@@ -2,7 +2,7 @@
 
 Built with Grok Build (Grok 4.7).
 
-I run [CYSTRA](https://cystra.com), a small IT company. Every morning I need to know which client computers have a backup I could actually restore from. A green check in the backup product only means a job ran.
+I run [CYSTRA](https://cystra.com), a small IT company. Part of my job is knowing which client computers have a backup I could actually restore from. A green check in the backup product only means a job ran.
 
 In a [test of 15 AI models](https://github.com/debostic/it-ops-evals), Grok 4.7 and Grok 4.7 Build Fast each once called a computer safe when one of its two folders had failed. This script does the same check every time.
 
@@ -41,9 +41,9 @@ Options:
 - `--now "2026-06-09 12:05"` — check as of that time, so a morning review is repeatable
 - `--json` — machine-readable output
 
-Exit codes: `0` everything on the list is safe, `1` something is not, `2` a file can't be used.
+Exit codes: `0` every computer on the list is safe, `1` something is not safe or the result can't be trusted yet, `2` a file can't be used.
 
-Times in the files and in `--now` must use the same clock. The example uses UTC.
+Dates must look like `2026-06-09 12:05` or `2026-06-09 12:05:00`. Times in the files and in `--now` must use the same clock. The example uses UTC. Save both files as UTF-8 CSV.
 
 ## The two files
 
@@ -66,9 +66,9 @@ time,name,hardware_id,status,where,folders,skipped,note,tested_copy
 2026-06-09 03:40,MGR-05,99AA,RESTORE TEST FAILED,,,,,2026-06-09 02:10
 ```
 
-Separate several folders with a semicolon. Status values it knows: `COMPLETED`, `COMPLETED WITH WARNINGS`, `FAILED`, `RUNNING`, `RESTORE TEST PASSED`, `RESTORE TEST FAILED`. For a restore test, `tested_copy` is the finish time of the copy that was tested.
+Separate several folders with a semicolon. Do not use the word "and" as a separator. Status values it knows: `COMPLETED`, `COMPLETED WITH WARNINGS`, `FAILED`, `RUNNING`, `RESTORE TEST PASSED`, `RESTORE TEST FAILED`. For a restore test, `tested_copy` is the finish time of the copy that was tested, such as `2026-06-09 02:10`.
 
-Windows paths can differ in capital letters or a trailing slash. A copy of a parent folder counts for a folder inside it. Skipping something outside every needed folder is fine. Skipping a needed folder, or something inside one, is not.
+Windows paths can differ in capital letters or a trailing slash. A copy of a parent folder counts for a folder inside it. A skipped item is harmless only when it is a full path of the same kind as the needed folder and is clearly outside it. A wildcard is judged by the folder in front of it. `COMPLETED WITH WARNINGS` with an empty `skipped` cell is not proof. Each row must have the same number of cells as the header, and each heading must be unique.
 
 ## Example output
 
@@ -119,7 +119,7 @@ Most products can export job history as CSV or a spreadsheet. Open that export a
 - A restore test is its own row. Set `tested_copy` to the finish time of the copy that was tested.
 - Keep the header row exactly as shown. Extra columns are ignored.
 
-If the export has no hardware ID, add it from your inventory before you run the check. If you cannot tell which copy a restore test belongs to, leave `tested_copy` blank; the computer will be marked not safe.
+If the export has no hardware ID, add it from your inventory before you run the check. If you cannot tell which copy a restore test belongs to, leave `tested_copy` blank; the computer will be marked not safe. If a log line has no hardware ID, the first line of the report will say the result can't be trusted yet.
 
 ## What it can't tell you
 
@@ -127,6 +127,7 @@ If the export has no hardware ID, add it from your inventory before you run the 
 - Whether a cloud copy is encrypted, immutable, or stored far enough away. It only checks that `where` is `cloud`.
 - Whether the computer is on, healthy, or still has those folders today.
 - Anything the log does not say. A blank cell, a status it does not know, a bad date, or a restore test that matches no copy makes the computer not safe.
+- It does not read the note, so a job that finished but copied 0 files still counts as a copy.
 
 ## License
 
